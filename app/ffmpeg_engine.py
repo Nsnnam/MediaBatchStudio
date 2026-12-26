@@ -263,6 +263,18 @@ def build_ffmpeg_command(
             elif codec_choice.startswith("VP9"):
                 cmd.extend(["-c:v", "libvpx-vp9", "-b:v", "0" if cfg.video_bitrate == "Theo CRF" else cfg.video_bitrate])
                 cmd.extend(["-crf", str(cfg.video_crf)])
+            elif codec_choice.startswith("H.264 Baseline"):
+                cmd.extend([
+                    "-c:v", "libx264",
+                    "-profile:v", "baseline",
+                    "-level", "3.0",
+                    "-preset", "medium",
+                    "-pix_fmt", "yuv420p",
+                ])
+                if cfg.video_bitrate == "Theo CRF":
+                    cmd.extend(["-crf", str(cfg.video_crf)])
+                else:
+                    cmd.extend(["-b:v", cfg.video_bitrate, "-maxrate", cfg.video_bitrate, "-bufsize", "2000k"])
             else:
                 cmd.extend(["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p"])
                 if cfg.video_bitrate == "Theo CRF":

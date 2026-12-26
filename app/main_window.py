@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -24,7 +25,8 @@ except Exception:
     DND_FILES = None
     TkinterDnD = None
 
-from app import __app_name__, __version__
+from app import __app_name__, __github_repo__, __version__
+from app.updater import UpdateInfo, check_for_updates, download_update, launch_installer
 from app.ffmpeg_engine import (
     build_ffmpeg_command,
     find_binary,
@@ -127,6 +129,9 @@ class MediaBatchApp(_BaseApp):
         self._build_ui()
         self._apply_preset("MP3 Nhẹ (128 kbps)")
         self._update_controls_state()
+        self._update_dialog: Optional[ctk.CTkToplevel] = None
+        # Tự động kiểm tra bản cập nhật mới sau khi mở app 2 giây
+        self.after(2000, lambda: self._check_for_updates(manual=False))
 
     def _set_window_icon(self) -> None:
         try:
@@ -198,6 +203,18 @@ class MediaBatchApp(_BaseApp):
         )
         sub_lbl.grid(row=0, column=1, padx=4, pady=12, sticky="w")
 
+        self.btn_check_update = ctk.CTkButton(
+            header,
+            text="Cập nhật",
+            width=86,
+            height=28,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            fg_color="#1e293b",
+            hover_color="#334155",
+            command=lambda: self._check_for_updates(manual=True),
+        )
+        self.btn_check_update.grid(row=0, column=2, padx=(8, 4), pady=12, sticky="e")
+
         ff_ok = self.ffmpeg_path is not None
         ff_badge = ctk.CTkLabel(
             header,
@@ -207,7 +224,7 @@ class MediaBatchApp(_BaseApp):
             fg_color="#064e3b" if ff_ok else "#7f1d1d",
             corner_radius=12,
         )
-        ff_badge.grid(row=0, column=2, padx=(8, 16), pady=12, sticky="e")
+        ff_badge.grid(row=0, column=3, padx=(6, 16), pady=12, sticky="e")
 
         # ---- Main Content ----
         body = ctk.CTkFrame(self, fg_color="transparent")
@@ -1082,3 +1099,172 @@ class MediaBatchApp(_BaseApp):
                 )
 
         self.after(0, _finish)
+
+    # ---- Auto Updater ----
+    def _check_for_updates(self, manual: bool = False) -> None:
+        if manual:
+            self.btn_check_update.configure(state="disabled", text="Đang kiểm...")
+
+        def _worker() -> None:
+            info: Optional[UpdateInfo] = None
+            err: Optional[Exception] = None
+            try:
+                info = check_for_updates(__github_repo__, __version__)
+            except Exception as exc:
+                err = exc
+
+            def _done() -> None:
+                if manual:
+                    self.btn_check_update.configure(state="normal", text="Cập nhật")
+                if err is not None:
+                    if manual:
+                        messagebox.showerror(
+                            __app_name__,
+                            f"Không kiểm tra được bản cập nhật:\n{err}",
+                        )
+                    return
+                if info is not None:
+                    self._log(f"[CẬP NHẬT] Đã phát hiện phiên bản mới v{info.version}.")
+                    self._show_update_dialog(info)
+                elif manual:
+                    messagebox.showinfo(
+                        __app_name__,
+                        f"Bạn đang dùng phiên bản mới nhất (v{__version__}).",
+                    )
+
+            self.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_update_dialog(self, info: UpdateInfo) -> None:
+        if self._update_dialog is not None and self._update_dialog.winfo_exists():
+            self._update_dialog.lift()
+            return
+
+        win = ctk.CTkToplevel(self)
+        self._update_dialog = win
+        win.title(f"Cập nhật {__app_name__}")
+        win.geometry("500x360")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grab_set()
+
+        cancel_event = threading.Event()
+
+        ctk.CTkLabel(
+            win,
+            text=f"Có phiên bản mới: v{info.version}",
+            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+            text_color="#38bdf8",
+        ).pack(anchor="w", padx=20, pady=(18, 4))
+
+        ctk.CTkLabel(
+            win,
+            text=f"Phiên bản hiện tại: v{__version__}  →  Mới nhất: v{info.version}",
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            text_color="#cbd5e1",
+        ).pack(anchor="w", padx=20, pady=(0, 10))
+
+        notes_box = ctk.CTkTextbox(
+            win,
+            height=150,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            fg_color="#0b1120",
+            text_color="#e2e8f0",
+        )
+        notes_box.pack(fill="x", padx=20, pady=(0, 12))
+        notes_box.insert("1.0", info.notes or "Bản cập nhật mới đã sẵn sàng trên GitHub Releases.")
+        notes_box.configure(state="disabled")
+
+        lbl_status = ctk.CTkLabel(
+            win,
+            text=f"Dung lượng tải về: {format_size(info.asset_size)}" if info.asset_size > 0 else "",
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            text_color="#94a3b8",
+        )
+        lbl_status.pack(anchor="w", padx=20, pady=(0, 4))
+
+        prog = ctk.CTkProgressBar(win, height=10)
+        prog.pack(fill="x", padx=20, pady=(0, 14))
+        prog.set(0)
+
+        btn_row = ctk.CTkFrame(win, fg_color="transparent")
+        btn_row.pack(fill="x", padx=20, pady=(0, 16))
+
+        def _on_close() -> None:
+            cancel_event.set()
+            win.destroy()
+
+        btn_later = ctk.CTkButton(
+            btn_row,
+            text="Để sau",
+            width=110,
+            fg_color="#334155",
+            hover_color="#475569",
+            command=_on_close,
+        )
+        btn_later.pack(side="right", padx=(8, 0))
+
+        def _start_download() -> None:
+            if not info.download_url:
+                webbrowser.open(info.html_url)
+                win.destroy()
+                return
+            btn_update.configure(state="disabled", text="Đang tải...")
+            btn_later.configure(text="Hủy")
+
+            def _dl_worker() -> None:
+                try:
+                    installer_path = download_update(
+                        download_url=info.download_url,
+                        filename=info.asset_name or f"MediaBatchStudio_Setup_v{info.version}.exe",
+                        expected_size=info.asset_size,
+                        cancel_event=cancel_event,
+                        on_progress=lambda cur, tot: self.after(
+                            0,
+                            lambda c=cur, t=tot: (
+                                prog.set((c / t) if t > 0 else 0),
+                                lbl_status.configure(
+                                    text=(
+                                        f"Đang tải: {format_size(c)} / {format_size(t)} ({(c / t) * 100:.0f}%)"
+                                        if t > 0
+                                        else f"Đang tải: {format_size(c)}"
+                                    )
+                                ),
+                            ),
+                        ),
+                    )
+                    self.after(0, lambda p=installer_path: _launch(p))
+                except Exception as exc:
+                    if not cancel_event.is_set():
+                        self.after(
+                            0,
+                            lambda e=exc: (
+                                lbl_status.configure(text=f"Lỗi tải: {e}", text_color="#f87171"),
+                                btn_update.configure(state="normal", text="Thử lại"),
+                                btn_later.configure(text="Đóng"),
+                            ),
+                        )
+
+            def _launch(path: str) -> None:
+                try:
+                    lbl_status.configure(text="Đang mở trình cài đặt...")
+                    launch_installer(path)
+                    win.destroy()
+                    self.destroy()
+                except Exception as exc:
+                    messagebox.showerror(__app_name__, f"Không mở được bộ cài đặt:\n{exc}")
+
+            threading.Thread(target=_dl_worker, daemon=True).start()
+
+        btn_update = ctk.CTkButton(
+            btn_row,
+            text="Cập nhật ngay" if info.download_url else "Mở trang tải",
+            width=140,
+            fg_color="#10b981",
+            hover_color="#059669",
+            command=_start_download,
+        )
+        btn_update.pack(side="right")
+
+        win.protocol("WM_DELETE_WINDOW", _on_close)

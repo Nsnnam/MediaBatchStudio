@@ -28,6 +28,7 @@ AUDIO_CHANNELS = ["Giữ nguyên", "Stereo (2)", "Mono (1)"]
 
 VIDEO_CODECS = [
     "H.264 (libx264)",
+    "H.264 Baseline (màn ô tô)",
     "H.265 (libx265)",
     "VP9 (libvpx-vp9)",
     "Copy luồng (nhanh)",
@@ -101,6 +102,17 @@ PRESETS: dict[str, dict] = {
         "audio_bitrate": "128k",
         "sample_rate": "44100",
         "channels": "Giữ nguyên",
+    },
+    "MP4 H.264 AAC 360p (Mazda 2 2015)": {
+        "output_format": "mp4",
+        "video_codec": "H.264 Baseline (màn ô tô)",
+        "video_crf": 23,
+        "video_bitrate": "1000k",
+        "resolution": "640x360 (360p)",
+        "fps": "30",
+        "audio_bitrate": "128k",
+        "sample_rate": "44100",
+        "channels": "Stereo (2)",
     },
     "MP4 Nén mạnh (720p, CRF 28, nhẹ)": {
         "output_format": "mp4",
